@@ -1,0 +1,30 @@
+{
+  "realm": "backend",
+  "enabled": true,
+  "sslRequired": "none",
+  "accessTokenLifespan": 900,
+  "users": [
+    {
+      "username": "backend-user",
+      "email": "backend-user@example.com",
+      "firstName": "Backend",
+      "lastName": "User",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [{ "type": "password", "value": "backend-user", "temporary": false }]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "reshapr-proxy",
+      "name": "reShapr proxy (OAuth elicitation)",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "4JKqglcdCa0tzLCJc1rzNhdOwqw5N2De",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["http://localhost:8080/elicitation/callback*"],
+      "webOrigins": ["http://localhost:8080"]
+    }
+  ]
+}

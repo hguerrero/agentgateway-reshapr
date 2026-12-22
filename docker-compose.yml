@@ -1,0 +1,104 @@
+# reShapr + Keycloak for the agentgateway standalone demo.
+# agentgateway itself runs on the host (see agentgateway/config.yaml).
+#
+# Published ports (all bound to 127.0.0.1):
+#   8180  Keycloak            (the IdP: the only thing besides agentgateway a browser talks to)
+#   5555  reShapr control plane (CLI / admin API)
+#   7777  reShapr proxy       (only reachable by agentgateway; clients never use it directly)
+name: agentgateway-reshapr
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: reshapr
+      POSTGRES_PASSWORD: reshapr
+      POSTGRES_DB: reshapr
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U reshapr"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      # The `iss` claim is always the public URL, even for tokens requested from inside
+      # the compose network. In-network callers (reShapr) use http://keycloak:8080 for the
+      # JWKS and token endpoint; the browser and agentgateway use http://localhost:8180.
+      KC_HOSTNAME: http://localhost:8180
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HTTP_ENABLED: "true"
+    volumes:
+      - ./keycloak/3rdparty-realm.json:/opt/keycloak/data/import/3rdparty-realm.json:ro
+      - ./keycloak/backend-realm.json:/opt/keycloak/data/import/backend-realm.json:ro
+    ports:
+      - "127.0.0.1:8180:8080"
+    healthcheck:
+      # The image has no curl: probe the realm discovery document with bash /dev/tcp.
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/localhost/8080 && printf 'GET /realms/backend/.well-known/openid-configuration HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q '200'"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+      start_period: 15s
+
+  reshapr-ctrl:
+    image: registry.reshapr.io/reshapr/reshapr-ctrl:1.3.0
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: on-failure
+    ports:
+      - "127.0.0.1:5555:5555"
+    environment:
+      QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://postgres:5432/reshapr
+      QUARKUS_DATASOURCE_USERNAME: reshapr
+      QUARKUS_DATASOURCE_PASSWORD: reshapr
+      RESHAPR_ADMIN_NAME: admin
+      RESHAPR_ADMIN_PASSWORD: password
+      RESHAPR_ADMIN_EMAIL: reshapr@example.com
+      RESHAPR_DEFAULT_GATEWAY_TOKENS: my-super-secret-token-xyz
+      # Demo-only keys. Use a secret manager in production.
+      RESHAPR_ENCRYPTION_KEYS_V1: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
+      RESHAPR_ENCRYPTION_ACTIVE_KEY_ID: v1
+      RESHAPR_ENCRYPTION_KEY: my-super-secret-key-32-char-long
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5555/q/health/ready"]
+      start_period: 5s
+      interval: 3s
+      timeout: 2s
+      retries: 30
+
+  reshapr-proxy:
+    image: registry.reshapr.io/reshapr/reshapr-proxy:1.3.0
+    depends_on:
+      reshapr-ctrl:
+        condition: service_healthy
+    restart: on-failure
+    # Pattern 3: this port is for agentgateway only. Nothing else should call it.
+    ports:
+      - "127.0.0.1:7777:7777"
+    environment:
+      RESHAPR_CTRL_HOST: reshapr-ctrl
+      RESHAPR_CTRL_PORT: "5555"
+      RESHAPR_CTRL_TOKEN: reshapr-my-super-secret-token-xyz
+      # Pattern 3: announce agentgateway's address, not the proxy's own. The elicitation URL
+      # returned to the MCP client and the OAuth redirect_uri are built from this value.
+      RESHAPR_GATEWAY_FQDNS: localhost:8080
+      # No OTEL collector in this demo.
+      QUARKUS_OTEL_SDK_DISABLED: "true"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:7777/q/health/ready"]
+      start_period: 5s
+      interval: 3s
+      timeout: 2s
+      retries: 30
+
+volumes:
+  pgdata:

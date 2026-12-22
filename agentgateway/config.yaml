@@ -1,0 +1,70 @@
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+#
+# agentgateway (standalone, tested with v1.8.1) in front of a reShapr MCP server.
+# Pattern 3: gateway-only exposure. Clients and browsers only know http://localhost:8080.
+#
+#   /mcp-open-meteo                  MCP traffic. JWT validated here, token forwarded to
+#                                    reShapr, which validates it again (zero trust).
+#   /.well-known/oauth-protected-resource/mcp-open-meteo
+#                                    RFC 9728 metadata, answered by agentgateway itself.
+#   /elicitation/*  /static/*        reShapr's OAuth elicitation pages, opened by the user's
+#                                    browser. Plain HTTP route with NO JWT policy: a browser
+#                                    has no bearer token. reShapr protects the callback with
+#                                    a signed `state`.
+binds:
+- port: 8080
+  listeners:
+  - routes:
+    # ---- MCP route (JWT validation) --------------------------------------------------
+    - name: reshapr-mcp
+      matches:
+      - path:
+          pathPrefix: /mcp-open-meteo
+      - path:
+          exact: /.well-known/oauth-protected-resource/mcp-open-meteo
+      policies:
+        cors:
+          allowOrigins: ["*"]
+          allowHeaders: ["*"]
+          exposeHeaders: ["Mcp-Session-Id", "WWW-Authenticate"]
+        mcpAuthentication:
+          mode: strict
+          issuer: http://localhost:8180/realms/3rdparty
+          # The token carries no audience in this demo, so audience validation stays off
+          # (same choice as reShapr's --oauth2DisableAudienceValidation).
+          jwks:
+            url: http://localhost:8180/realms/3rdparty/protocol/openid-connect/certs
+          resourceMetadata:
+            resource: http://localhost:8080/mcp-open-meteo
+            scopesSupported: [openid]
+            bearerMethodsSupported: [header]
+      backends:
+      - mcp:
+          targets:
+          - name: reshapr-open-meteo
+            mcp:
+              host: localhost
+              port: 7777
+              # Leading "/" is mandatory. Path = /mcp/<organization>/<exposition name> (see scripts/setup-reshapr.sh).
+              path: /mcp/reshapr/open-meteo
+            policies:
+              # Forward the validated token so reShapr can validate it a second time.
+              backendAuth:
+                passthrough: {}
+
+    # ---- Elicitation route (no JWT policy) -------------------------------------------
+    - name: reshapr-elicitation
+      matches:
+      - path:
+          pathPrefix: /elicitation/
+      - path:
+          pathPrefix: /static/        # reShapr's CSS and logo for the elicitation pages
+      backends:
+      - host: localhost:7777
+
+# agentgateway generates and writes this key into the config file on first start when it is
+# missing. It encodes MCP session IDs. This is a fixed DEMO value; generate your own
+# (`openssl rand -hex 32`) for anything real.
+config:
+  session:
+    key: deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef
