@@ -356,3 +356,7 @@ agentgateway/config.yaml    the two routes: MCP with JWT, elicitation without
 - **`config.session.key`** in `agentgateway/config.yaml` is a fixed demo value. Without it agentgateway generates one and writes it into the file on first start. Use your own (`openssl rand -hex 32`).
 - The realms use the password grant and `sslRequired: none`. Both are for a local demo only.
 - MCP Inspector (client `mcp-client`, redirect `http://localhost:6274/*` is registered) was not tested here; the curl steps above are the verified path.
+
+## License
+
+[Apache License 2.0](LICENSE). See [CONTRIBUTING.md](CONTRIBUTING.md) for how to contribute (commits must be signed off).
